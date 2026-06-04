@@ -185,12 +185,14 @@ class RLTestSetEvaluator(SamplingClientEvaluator):
         name: str = "test",
         num_groups_to_log: int = 4,
         strategy: RolloutStrategy | None = None,
+        max_concurrent: int = 32,
     ):
         self.env_group_builders_P = dataset_to_env_group_builders(dataset)
         self.max_tokens = max_tokens
         self.name = name
         self.num_groups_to_log = num_groups_to_log
         self.strategy = strategy
+        self.max_concurrent = max_concurrent
         self.last_result: BenchmarkResult | None = None
         """Most recent :class:`BenchmarkResult`, populated after each evaluation."""
 
@@ -215,17 +217,20 @@ class RLTestSetEvaluator(SamplingClientEvaluator):
                 ``self.name``.
         """
 
+        sem = asyncio.Semaphore(self.max_concurrent)
+
         async def run_group_rollout(
             builder: EnvGroupBuilder, group_idx: int
         ) -> TrajectoryGroup | None:
             enable_logging = group_idx < self.num_groups_to_log
             try:
-                with logtree.optional_enable_logging(enable=enable_logging):
-                    result = await do_group_rollout(
-                        builder,
-                        policy,
-                        strategy=self.strategy,
-                    )
+                async with sem:
+                    with logtree.optional_enable_logging(enable=enable_logging):
+                        result = await do_group_rollout(
+                            builder,
+                            policy,
+                            strategy=self.strategy,
+                        )
             except AllTrajectoriesFailedError as e:
                 logger.warning(f"Eval: {e}")
                 result = None
@@ -288,9 +293,11 @@ class RLTestSetEvaluator(SamplingClientEvaluator):
         store: "TrainingRunStore | None" = None,
     ) -> dict[str, float]:
         """Run evaluation with rollouts dispatched via the rollout executor."""
-        results = await asyncio.gather(
-            *[
-                do_group_rollout_and_filter_constant_reward(
+        sem = asyncio.Semaphore(self.max_concurrent)
+
+        async def run_group_rollout(builder, i):
+            async with sem:
+                return await do_group_rollout_and_filter_constant_reward(
                     sampling_client,
                     builder,
                     max_tokens=self.max_tokens,
@@ -299,6 +306,10 @@ class RLTestSetEvaluator(SamplingClientEvaluator):
                     enable_logging=i < self.num_groups_to_log,
                     strategy=self.strategy,
                 )
+
+        results = await asyncio.gather(
+            *[
+                run_group_rollout(builder, i)
                 for i, builder in enumerate(self.env_group_builders_P)
             ]
         )

@@ -7,7 +7,7 @@ SandboxFusion is a Docker-based code execution sandbox. Run it locally with:
 
 Configuration via environment variables:
     SANDBOX_URL: Endpoint URL (default: http://localhost:8080/run_code)
-    SANDBOX_MAX_CONCURRENCY: Max concurrent requests (default: 4)
+    SANDBOX_MAX_CONCURRENCY: Max concurrent requests (default: 128)
 """
 
 from __future__ import annotations
@@ -40,7 +40,7 @@ class SandboxFusionClient:
         max_concurrency: int | None = None,
     ):
         self._url = url or os.getenv("SANDBOX_URL", "http://localhost:8080/run_code")
-        self._max_concurrency = max_concurrency or int(os.getenv("SANDBOX_MAX_CONCURRENCY", "4"))
+        self._max_concurrency = max_concurrency or int(os.getenv("SANDBOX_MAX_CONCURRENCY", "128"))
         self._session: aiohttp.ClientSession | None = None
         self._session_lock = asyncio.Lock()
 
